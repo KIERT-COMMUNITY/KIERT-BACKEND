@@ -1,4 +1,3 @@
-// src/main/java/com/kiert/backend/dto/RecursoUsuarioRequest.java
 package com.kiert.backend.features.recursos.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
@@ -51,4 +50,20 @@ public class RecursoUsuarioRequest {
     private Boolean destacado;
 
     private List<String> tags;
+
+    // ===== NUEVOS CAMPOS REPOSITORIO =====
+    private Boolean esRepositorio;
+
+    @Size(max = 150)
+    private String repoOwner;
+
+    @Size(max = 150)
+    private String repoName;
+
+    @Size(max = 50)
+    private String repoLenguaje;
+
+    private Integer repoEstrellas;
+
+    private Integer repoForks;
 }

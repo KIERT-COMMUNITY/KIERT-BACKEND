@@ -492,4 +492,33 @@ public interface RecursoBibliotecaRepository extends JpaRepository<RecursoBiblio
             @Param("recursoId") Long recursoId,
             @Param("usuarioId") Long usuarioId
     );
+    // ============================================================
+// REPOSITORIOS GITHUB
+// ============================================================
+
+    @Query("""
+        SELECT r FROM RecursoBiblioteca r
+        LEFT JOIN FETCH r.usuario
+        WHERE r.activo = true
+          AND r.esRepositorio = true
+        ORDER BY r.fechaAgregado DESC
+        """)
+    List<RecursoBiblioteca> findRepositoriosActivos();
+
+    @Query("""
+        SELECT r FROM RecursoBiblioteca r
+        LEFT JOIN FETCH r.usuario u
+        WHERE r.activo = true
+          AND r.esRepositorio = true
+        ORDER BY
+          CASE WHEN r.usuario.id = :usuarioId THEN 0 ELSE 1 END ASC,
+          r.fechaAgregado DESC
+        """)
+    List<RecursoBiblioteca> findRepositoriosVisiblesParaUsuario(@Param("usuarioId") Long usuarioId);
+
+    @Query("""
+        SELECT COUNT(r) FROM RecursoBiblioteca r
+        WHERE r.activo = true AND r.esRepositorio = true
+        """)
+    long countRepositoriosActivos();
 }

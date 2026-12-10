@@ -1,4 +1,3 @@
-// src/main/java/com/kiert/backend/features/recursos/dto/RecursoBibliotecaDTO.java
 package com.kiert.backend.features.recursos.dto;
 
 import java.time.Instant;
@@ -22,5 +21,14 @@ public record RecursoBibliotecaDTO(
         String usuarioNombre,
         Instant fechaAgregado,
         Instant fechaActualizacion,
-        List<String> tags
+        List<String> tags,
+
+        // ===== NUEVOS CAMPOS REPOSITORIO =====
+        Boolean esRepositorio,
+        String repoOwner,
+        String repoName,
+        String repoLenguaje,
+        Integer repoEstrellas,
+        Integer repoForks,
+        Instant repoActualizado
 ) {}

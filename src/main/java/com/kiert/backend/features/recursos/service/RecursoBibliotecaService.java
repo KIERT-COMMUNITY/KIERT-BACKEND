@@ -75,6 +75,14 @@ public class RecursoBibliotecaService {
     }
 
     @Transactional(readOnly = true)
+    public List<RecursoBibliotecaDTO> listarRepositorios(Long usuarioId) {
+        List<RecursoBiblioteca> recursos = (usuarioId != null)
+                ? recursoRepository.findRepositoriosVisiblesParaUsuario(usuarioId)
+                : recursoRepository.findRepositoriosActivos();
+        return recursos.stream().map(this::toDTO).collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
     @Cacheable(value = CACHE_DESTACADOS, key = "'all'")
     public List<RecursoBibliotecaDTO> listarDestacados() {
         return recursoRepository.findDestacados().stream().map(this::toDTO).collect(Collectors.toList());
@@ -151,6 +159,10 @@ public class RecursoBibliotecaService {
                 ? request.getCategoria().trim().toLowerCase()
                 : "otro";
 
+        // Auto-detección de repositorio si no vino explicitado
+        boolean esRepo = Boolean.TRUE.equals(request.getEsRepositorio())
+                || esUrlGitHub(request.getUrl());
+
         RecursoBiblioteca recurso = RecursoBiblioteca.builder()
                 .usuario(usuario)
                 .esUsuario(true)
@@ -166,6 +178,13 @@ public class RecursoBibliotecaService {
                 .destacado(false)
                 .activo(true)
                 .tags(tagsToString(request.getTags()))
+                // Repositorio
+                .esRepositorio(esRepo)
+                .repoOwner(esRepo ? trimOrNull(request.getRepoOwner()) : null)
+                .repoName(esRepo ? trimOrNull(request.getRepoName()) : null)
+                .repoLenguaje(esRepo ? trimOrNull(request.getRepoLenguaje()) : null)
+                .repoEstrellas(esRepo ? request.getRepoEstrellas() : null)
+                .repoForks(esRepo ? request.getRepoForks() : null)
                 .build();
 
         recurso = recursoRepository.save(recurso);
@@ -198,6 +217,9 @@ public class RecursoBibliotecaService {
                 ? request.getCategoria().trim().toLowerCase()
                 : "otro";
 
+        boolean esRepo = Boolean.TRUE.equals(request.getEsRepositorio())
+                || esUrlGitHub(request.getUrl());
+
         recurso.setTitulo(request.getTitulo().trim());
         recurso.setDescripcion(trimOrEmpty(request.getDescripcion()));
         recurso.setUrl(request.getUrl().trim());
@@ -208,6 +230,14 @@ public class RecursoBibliotecaService {
         recurso.setDuracion(trimOrNull(request.getDuracion()));
         recurso.setNivel(trimOrNull(request.getNivel()));
         recurso.setTags(tagsToString(request.getTags()));
+
+        // Repositorio
+        recurso.setEsRepositorio(esRepo);
+        recurso.setRepoOwner(esRepo ? trimOrNull(request.getRepoOwner()) : null);
+        recurso.setRepoName(esRepo ? trimOrNull(request.getRepoName()) : null);
+        recurso.setRepoLenguaje(esRepo ? trimOrNull(request.getRepoLenguaje()) : null);
+        recurso.setRepoEstrellas(esRepo ? request.getRepoEstrellas() : null);
+        recurso.setRepoForks(esRepo ? request.getRepoForks() : null);
 
         recurso = recursoRepository.save(recurso);
         registrarHistorial(recurso, recurso.getUsuario(), "EDITAR", anterior, toDTO(recurso), httpRequest);
@@ -237,7 +267,6 @@ public class RecursoBibliotecaService {
     // ============================================================
     // HISTORIAL
     // ============================================================
-    // ✅ CORREGIDO: ahora exige usuarioId y valida propiedad
     @Transactional(readOnly = true)
     public List<HistorialRecursoDTO> obtenerHistorial(Long recursoId, Long usuarioAutenticadoId) {
         if (recursoId == null) throw new BadRequestException("ID requerido");
@@ -246,7 +275,6 @@ public class RecursoBibliotecaService {
         RecursoBiblioteca recurso = recursoRepository.findActivoById(recursoId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Recurso no encontrado"));
 
-        // ✅ Solo el dueño puede ver el historial
         validarPropiedad(recurso, usuarioAutenticadoId);
 
         return historialRepository.findByRecursoIdOrderByFechaAccionDesc(recursoId)
@@ -292,6 +320,18 @@ public class RecursoBibliotecaService {
                     throw new BadRequestException("Cada tag debe tener maximo " + MAX_TAG_LENGTH + " caracteres");
                 }
             }
+        }
+    }
+
+    /** Detecta si una URL pertenece a github.com */
+    private boolean esUrlGitHub(String url) {
+        if (url == null || url.isBlank()) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(url.trim());
+            String host = uri.getHost();
+            return host != null && host.toLowerCase().replace("www.", "").equals("github.com");
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -369,7 +409,15 @@ public class RecursoBibliotecaService {
                 entity.getImagen(), entity.getAutor(), entity.getPlataforma(),
                 entity.getDuracion(), entity.getNivel(), entity.getDestacado(),
                 entity.getEsUsuario(), usuarioId, usuarioNombre,
-                entity.getFechaAgregado(), entity.getFechaActualizacion(), tags
+                entity.getFechaAgregado(), entity.getFechaActualizacion(), tags,
+                // Repositorio
+                entity.getEsRepositorio() != null ? entity.getEsRepositorio() : false,
+                entity.getRepoOwner(),
+                entity.getRepoName(),
+                entity.getRepoLenguaje(),
+                entity.getRepoEstrellas(),
+                entity.getRepoForks(),
+                entity.getRepoActualizado()
         );
     }
 }
