@@ -25,7 +25,7 @@ COPY --from=builder /app/target/kiert-backend.jar app.jar
 EXPOSE ${PORT:-8080}
 
 # ============================================================
-# ❌ SIN HEALTHCHECK — Render ya hace su propio port scan.
+# SIN HEALTHCHECK — Render ya hace su propio port scan.
 # Si tenías HEALTHCHECK con start-period=60s, Render mataba
 # la app porque tardaba más de 60s en arrancar.
 # ============================================================

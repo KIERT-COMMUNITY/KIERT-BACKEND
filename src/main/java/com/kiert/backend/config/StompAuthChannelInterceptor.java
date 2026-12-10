@@ -35,7 +35,7 @@ public class StompAuthChannelInterceptor implements ChannelInterceptor {
         if (StompCommand.CONNECT.equals(accessor.getCommand())) {
             String authHeader = accessor.getFirstNativeHeader("Authorization");
 
-            // ✅ Si no hay token, permitimos conexion como INVITADO.
+            // Si no hay token, permitimos conexion como INVITADO.
             // El invitado podra suscribirse a /topic/chat-global y recibir
             // mensajes en tiempo real, pero NO podra enviar (el controller
             // valida principal.getName() y lanzara BadRequestException).
