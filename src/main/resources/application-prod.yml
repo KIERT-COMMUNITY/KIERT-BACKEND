@@ -10,6 +10,12 @@ spring:
   main:
     lazy-initialization: true
 
+  # FIX: Aumentar límites de subida de archivos para evitar Error 500
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 50MB
+
   datasource:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}

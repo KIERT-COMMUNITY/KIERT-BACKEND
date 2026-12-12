@@ -9,6 +9,7 @@ import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException; // ✅ Import necesario
 
 import java.time.Instant;
 import java.util.HashMap;
@@ -102,7 +103,18 @@ public class GlobalExceptionHandler {
     }
 
     // ============================================================
-    // 6. ERROR GENÉRICO (500 INTERNAL SERVER ERROR)
+    // 6. ARCHIVOS DEMASIADO GRANDES (413 PAYLOAD TOO LARGE)
+    //  FIX: Evita que el error de tamaño se convierta en un Error 500
+    // ============================================================
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, Object>> manejarArchivoMuyGrande(MaxUploadSizeExceededException ex) {
+        log.warn("Archivo demasiado grande: {}", ex.getMessage());
+        return construirRespuesta(HttpStatus.PAYLOAD_TOO_LARGE,
+                "El archivo es demasiado grande. El límite permitido es de 20MB por archivo y 50MB en total.");
+    }
+
+    // ============================================================
+    // 7. ERROR GENÉRICO (500 INTERNAL SERVER ERROR)
     // ============================================================
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, Object>> manejarGenerico(Exception ex) {
