@@ -122,26 +122,29 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/chat-global/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/chat-global/**").authenticated()
 
-                        // 14) CHAT PRIVADO
-                        // ⚠️ El chat privado real está bloqueado, PERO las rutas de
-                        //    solicitudes y contactos deben pasar (las usa el frontend
-                        //    para listar/aceptar/rechazar solicitudes y verificar contactos).
-                        //    IMPORTANTE: las reglas específicas van ANTES del denyAll.
+                        // 14) SOLICITUDES DE CONTACTO (nuevo controller dedicado)
+                        //    ⚠️ Estas rutas van ANTES de cualquier regla general de /api/**
+                        //    y también antes del denyAll del chat, para que no las capturen.
+                        .requestMatchers("/api/solicitudes/**").authenticated()
+
+                        // 15) CHAT PRIVADO
+                        //    El chat real está bloqueado, pero las rutas heredadas de
+                        //    solicitudes y contactos siguen accesibles mientras se migra
+                        //    el frontend al nuevo endpoint /api/solicitudes/**.
+                        //    IMPORTANTE: las rutas específicas van antes del denyAll.
                         .requestMatchers("/api/chat/solicitudes/**").authenticated()
                         .requestMatchers("/api/chat/contactos/**").authenticated()
                         .requestMatchers("/api/chat/**").denyAll()
 
-                        // 15) CHAT GRUPAL
+                        // 16) CHAT GRUPAL
                         .requestMatchers("/api/grupos/**").authenticated()
 
-                        // 16) USUARIOS / CONTACTOS / SOLICITUDES
+                        // 17) USUARIOS / CONTACTOS (endpoints heredados que aún usa el frontend)
                         .requestMatchers("/api/usuarios/solicitud/**").authenticated()
                         .requestMatchers("/api/usuarios/contactos").authenticated()
                         .requestMatchers("/api/usuarios/solicitudes/pendientes").authenticated()
-                        // ✅ Endpoint canónico de solicitudes (SolicitudService del frontend)
-                        .requestMatchers("/api/solicitudes/**").authenticated()
 
-                        // 17) REPORTES
+                        // 18) REPORTES
                         .requestMatchers(HttpMethod.GET, "/api/reportes").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.GET, "/api/reportes/resumen").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.PUT, "/api/reportes/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
@@ -149,11 +152,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/reportes/mis-reportes").authenticated()
                         .requestMatchers("/api/reportes/**").authenticated()
 
-                        // 18) STICKERS
+                        // 19) STICKERS
                         .requestMatchers(HttpMethod.GET, "/api/stickers/publicos").permitAll()
                         .requestMatchers("/api/stickers/**").authenticated()
 
-                        // 19) RESTO
+                        // 20) RESTO
                         .requestMatchers("/api/personalizacion/**").authenticated()
                         .requestMatchers("/api/notificaciones/**").authenticated()
                         .requestMatchers("/api/bloqueos/**").authenticated()
