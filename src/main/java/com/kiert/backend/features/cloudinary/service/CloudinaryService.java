@@ -236,12 +236,19 @@ public class CloudinaryService {
 
             log.info("Eliminando archivo de Cloudinary: {} (tipo {})", publicId, resourceType);
 
-            cloudinary.uploader().destroy(
+            Map<?, ?> resultado = cloudinary.uploader().destroy(
                     publicId,
                     ObjectUtils.asMap("resource_type", resourceType, "invalidate", true)
             );
 
-            log.info("Archivo eliminado correctamente: {}", publicId);
+            String status = resultado != null ? String.valueOf(resultado.get("result")) : "unknown";
+            if ("ok".equals(status)) {
+                log.info("Archivo eliminado correctamente: {}", publicId);
+            } else if ("not found".equals(status)) {
+                log.info("Archivo ya no existia en Cloudinary: {}", publicId);
+            } else {
+                log.warn("Respuesta inesperada de Cloudinary al eliminar {}: {}", publicId, status);
+            }
 
         } catch (BadRequestException e) {
             log.warn("PublicId rechazado al eliminar: {}", e.getMessage());
@@ -250,9 +257,24 @@ public class CloudinaryService {
         }
     }
 
+    /**
+     * Extrae el public_id de una URL de Cloudinary.
+     *
+     * Soporta URLs con transformaciones (incluyendo números) y versión:
+     *   /upload/v123/perfil/abc.jpg
+     *   /upload/c_limit,f_auto,q_auto,w_1200/v123/perfil/abc.jpg
+     *   /upload/w_400,h_400,c_fill/v456/posts/imagenes/foo.png
+     *   /upload/posts/videos/bar.mp4
+     *
+     * Retorna el public_id sin extensión:
+     *   perfil/abc
+     *   perfil/abc
+     *   posts/imagenes/foo
+     *   posts/videos/bar
+     */
     private String extraerPublicId(String url) {
         try {
-            if (!url.contains("res.cloudinary.com")) {
+            if (url == null || !url.contains("res.cloudinary.com")) {
                 log.warn("URL no es de Cloudinary: {}", url);
                 return null;
             }
@@ -262,26 +284,48 @@ public class CloudinaryService {
 
             String resto = url.substring(uploadIdx + "/upload/".length());
 
-            if (resto.matches("^[a-zA-Z_,]+/.*")) {
-                int slashIdx = resto.indexOf("/");
-                if (slashIdx != -1) {
-                    resto = resto.substring(slashIdx + 1);
+            // Dividir por "/" y saltar segmentos de transformación y versión
+            String[] partes = resto.split("/");
+            int inicio = 0;
+
+            while (inicio < partes.length) {
+                String parte = partes[inicio];
+
+                // Segmento de transformación: contiene "_" o ","
+                // Ej: "c_limit,f_auto,q_auto,w_1200" o "w_400,h_400,c_fill" o "f_auto"
+                if (parte.contains("_") || parte.contains(",")) {
+                    inicio++;
+                    continue;
                 }
-            }
 
-            if (resto.startsWith("v")) {
-                int slashIdx = resto.indexOf("/");
-                if (slashIdx != -1) {
-                    resto = resto.substring(slashIdx + 1);
+                // Segmento de versión: "v" + dígitos
+                // Ej: "v123", "v1792006211"
+                if (parte.matches("^v\\d+$")) {
+                    inicio++;
+                    continue;
                 }
+
+                break;
             }
 
-            int dotIdx = resto.lastIndexOf(".");
-            if (dotIdx != -1) {
-                resto = resto.substring(0, dotIdx);
+            if (inicio >= partes.length) return null;
+
+            // Reconstruir el public_id desde "inicio" hasta el final
+            StringBuilder sb = new StringBuilder();
+            for (int i = inicio; i < partes.length; i++) {
+                if (i > inicio) sb.append("/");
+                sb.append(partes[i]);
             }
 
-            return resto;
+            String publicIdConExt = sb.toString();
+
+            // Quitar la extensión final (jpg, png, mp4, etc.)
+            int dotIdx = publicIdConExt.lastIndexOf('.');
+            if (dotIdx > 0) {
+                publicIdConExt = publicIdConExt.substring(0, dotIdx);
+            }
+
+            return publicIdConExt;
 
         } catch (Exception e) {
             log.error("Error extrayendo public_id de URL {}: {}", url, e.getMessage());

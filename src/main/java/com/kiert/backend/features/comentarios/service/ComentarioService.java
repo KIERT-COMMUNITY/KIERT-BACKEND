@@ -2,6 +2,7 @@
 package com.kiert.backend.features.comentarios.service;
 
 import com.kiert.backend.entity.*;
+import com.kiert.backend.exception.AccesoDenegadoException;
 import com.kiert.backend.exception.BadRequestException;
 import com.kiert.backend.exception.RecursoNoEncontradoException;
 import com.kiert.backend.features.autor.dto.AutorResumenDTO;
@@ -53,15 +54,6 @@ public class ComentarioService {
     private static final List<String> TIPOS_REACCION_VALIDOS =
             List.of("like", "love", "haha", "wow", "sad", "angry");
 
-    /**
-     * Ventana anti-duplicado: si el mismo autor manda el mismo contenido
-     * al mismo post/comentario dentro de estos segundos, se devuelve el
-     * registro existente en lugar de crear uno nuevo.
-     *
-     * Cubre: doble click, Enter + click, reintentos por red lenta y
-     * spam de botones. NO cubre race conditions concurrentes reales
-     * (para eso se necesita el indice unico parcial en BD, opcional).
-     */
     private static final long VENTANA_DUPLICADO_SEGUNDOS = 10;
 
     // ============================================================
@@ -106,8 +98,6 @@ public class ComentarioService {
 
         String contenidoNormalizado = contenido.trim();
 
-        // 🔒 ANTI-DUPLICADO: mismo autor + mismo post + mismo contenido
-        // en los ultimos N segundos -> devolver el existente.
         Instant limite = Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS);
         Optional<Comentario> duplicado = comentarioRepository
                 .findDuplicadoReciente(postId, autorId, contenidoNormalizado, limite);
@@ -128,7 +118,6 @@ public class ComentarioService {
         try {
             comentario = comentarioRepository.save(comentario);
         } catch (DataIntegrityViolationException e) {
-            // Si agregaste el indice unico parcial, esto atrapa races concurrentes.
             log.warn("Race condition en crearComentario (post={}, autor={}): {}",
                     postId, autorId, e.getMessage());
             return comentarioRepository
@@ -170,21 +159,34 @@ public class ComentarioService {
             throw new BadRequestException("Parametros invalidos");
         }
 
-        Comentario comentario = comentarioRepository.findActivoConAutor(comentarioId)
+        // Primero buscamos SIN filtrar por eliminado para poder distinguir
+        // entre "no existe" y "ya estaba eliminado" (idempotencia).
+        Comentario comentario = comentarioRepository.findById(comentarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Comentario no encontrado"));
 
-        if (!comentario.getAutor().getId().equals(usuarioId)) {
-            throw new BadRequestException("No tienes permiso para eliminar este comentario");
+        // Verificar autoria (403 si no es el autor)
+        if (comentario.getAutor() == null
+                || !comentario.getAutor().getId().equals(usuarioId)) {
+            throw new AccesoDenegadoException("No tienes permiso para eliminar este comentario");
         }
 
-        Long postId = comentario.getPost().getId();
+        // Si ya estaba eliminado, no hacemos nada (idempotente).
+        // Devolvemos 200 sin tocar el contador del post.
+        if (comentario.isEliminado()) {
+            log.info("Comentario {} ya estaba eliminado, no se hace nada", comentarioId);
+            return;
+        }
+
+        Long postId = comentario.getPost() != null ? comentario.getPost().getId() : null;
 
         comentario.setEliminado(true);
         comentario.setFechaEliminacion(Instant.now());
         comentarioRepository.save(comentario);
 
-        postRepository.decrementarTotalComentarios(postId);
-        log.info("totalComentarios decrementado para post {}", postId);
+        if (postId != null) {
+            postRepository.decrementarTotalComentarios(postId);
+            log.info("totalComentarios decrementado para post {}", postId);
+        }
 
         log.info("Comentario {} eliminado", comentarioId);
     }
@@ -230,8 +232,6 @@ public class ComentarioService {
 
         String contenidoNormalizado = contenido.trim();
 
-        // 🔒 ANTI-DUPLICADO: mismo autor + mismo comentario + mismo contenido
-        // en los ultimos N segundos -> devolver la existente.
         Instant limite = Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS);
         Optional<RespuestaComentario> duplicada = respuestaRepository
                 .findDuplicadoReciente(comentarioId, autorId, contenidoNormalizado, limite);
@@ -287,11 +287,18 @@ public class ComentarioService {
             throw new BadRequestException("Parametros invalidos");
         }
 
-        RespuestaComentario respuesta = respuestaRepository.findActivaById(respuestaId)
+        // Buscamos sin filtrar por eliminado para poder ser idempotentes.
+        RespuestaComentario respuesta = respuestaRepository.findById(respuestaId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Respuesta no encontrada"));
 
-        if (!respuesta.getAutor().getId().equals(usuarioId)) {
-            throw new BadRequestException("No tienes permiso para eliminar esta respuesta");
+        if (respuesta.getAutor() == null
+                || !respuesta.getAutor().getId().equals(usuarioId)) {
+            throw new AccesoDenegadoException("No tienes permiso para eliminar esta respuesta");
+        }
+
+        if (respuesta.isEliminado()) {
+            log.info("Respuesta {} ya estaba eliminada, no se hace nada", respuestaId);
+            return;
         }
 
         respuesta.setEliminado(true);
@@ -438,13 +445,6 @@ public class ComentarioService {
         }
     }
 
-    /**
-     * Calcula las reacciones activas de un comentario.
-     *
-     * ⚠️ IMPORTANTE: el resultado de `COUNT()` puede ser `Long`, `BigInteger`
-     * o `BigDecimal` segun el driver JDBC. En produccion se castea con
-     * `Number` para evitar `ClassCastException` -> 500.
-     */
     private Map<String, Long> calcularReaccionesComentarioDesdeDB(Long comentarioId) {
         Map<String, Long> reacciones = new HashMap<>();
         reacciones.put("likes", 0L);
@@ -453,7 +453,6 @@ public class ComentarioService {
         List<Object[]> resultados = reaccionRepository.countReaccionesByComentario(comentarioId);
         for (Object[] resultado : resultados) {
             String tipo = (String) resultado[0];
-            // ✅ FIX: Number en lugar de Long
             Long count = ((Number) resultado[1]).longValue();
             switch (tipo) {
                 case "like" -> reacciones.put("likes", count);
@@ -463,13 +462,6 @@ public class ComentarioService {
         return reacciones;
     }
 
-    /**
-     * Calcula las reacciones activas de una respuesta.
-     *
-     * ⚠️ IMPORTANTE: el resultado de `COUNT()` puede ser `Long`, `BigInteger`
-     * o `BigDecimal` segun el driver JDBC. En produccion se castea con
-     * `Number` para evitar `ClassCastException` -> 500.
-     */
     private Map<String, Long> calcularReaccionesRespuestaDesdeDB(Long respuestaId) {
         Map<String, Long> reacciones = new HashMap<>();
         reacciones.put("likes", 0L);
@@ -478,7 +470,6 @@ public class ComentarioService {
         List<Object[]> resultados = reaccionRespuestaRepository.countReaccionesByRespuesta(respuestaId);
         for (Object[] resultado : resultados) {
             String tipo = (String) resultado[0];
-            // ✅ FIX: Number en lugar de Long
             Long count = ((Number) resultado[1]).longValue();
             switch (tipo) {
                 case "like" -> reacciones.put("likes", count);
@@ -500,7 +491,6 @@ public class ComentarioService {
     private ComentarioDTO toComentarioDTO(Comentario entity) {
         Map<String, Long> reacciones = calcularReaccionesComentarioDesdeDB(entity.getId());
 
-        // Contar respuestas activas con el metodo existente del repositorio
         long totalRespuestas = respuestaRepository.countActiveByComentarioId(entity.getId());
 
         return new ComentarioDTO(

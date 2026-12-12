@@ -2,6 +2,7 @@
 package com.kiert.backend.features.post.service;
 
 import com.kiert.backend.entity.*;
+import com.kiert.backend.exception.AccesoDenegadoException;
 import com.kiert.backend.exception.BadRequestException;
 import com.kiert.backend.exception.RecursoNoEncontradoException;
 import com.kiert.backend.features.comentarios.dto.ComentarioDTO;
@@ -22,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,10 +50,6 @@ public class PostService {
     private static final int MAX_ARCHIVOS = 5;
     private static final long MAX_TOTAL_ARCHIVOS = 30L * 1024L * 1024L;
 
-    /**
-     * Motivos validos para marcar un post como sensible.
-     * Si llega un valor fuera de este set, se rechaza con 400.
-     */
     private static final Set<String> MOTIVOS_SENSIBILIDAD_VALIDOS =
             Set.of("nsfw", "violencia", "spoiler", "sangre", "otro");
 
@@ -117,7 +115,6 @@ public class PostService {
             throw new BadRequestException("Solo se permiten " + MAX_ARCHIVOS + " archivos");
         }
 
-        // SEGURIDAD: validar el esquema del enlace
         String link = datos.link();
         if (link != null && !link.isBlank()) {
             String linkLower = link.trim().toLowerCase(Locale.ROOT);
@@ -145,10 +142,6 @@ public class PostService {
                 : "otro";
 
         boolean esAnonimo = Boolean.TRUE.equals(datos.esAnonimo());
-
-        // =====================================================
-        // SENSIBILIDAD
-        // =====================================================
         boolean esSensible = Boolean.TRUE.equals(datos.esSensible());
         String motivoSensibilidad = resolverMotivoSensibilidad(
                 esSensible, datos.motivoSensibilidad());
@@ -251,14 +244,6 @@ public class PostService {
         return postMapper.aDTO(post);
     }
 
-    /**
-     * Normaliza y valida el motivo de sensibilidad.
-     * <ul>
-     *   <li>Si {@code esSensible=false} → devuelve {@code null} (se ignora).</li>
-     *   <li>Si {@code esSensible=true} y motivo vacio → {@code "otro"}.</li>
-     *   <li>Si el motivo no esta en el set valido → {@code BadRequestException}.</li>
-     * </ul>
-     */
     private String resolverMotivoSensibilidad(boolean esSensible, String motivoRaw) {
         if (!esSensible) {
             return null;
@@ -349,36 +334,59 @@ public class PostService {
             throw new BadRequestException("Parametros invalidos");
         }
 
-        Post post = postRepository.findActiveById(postId)
+        // Buscar SIN filtrar por eliminado (idempotencia)
+        Post post = postRepository.findById(postId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la publicacion"));
 
-        if (!post.getAutor().getId().equals(autorId)) {
-            throw new SecurityException("No tienes permiso para eliminar esta publicacion");
+        // Verificar autoria con excepcion correcta (403, no 500)
+        if (post.getAutor() == null || !post.getAutor().getId().equals(autorId)) {
+            throw new AccesoDenegadoException("No tienes permiso para eliminar esta publicacion");
         }
 
-        // Limpiar archivos de Cloudinary antes del soft delete
-        if (post.getAdjuntos() != null && !post.getAdjuntos().isEmpty()) {
-            log.info("Eliminando {} adjunto(s) de Cloudinary para el post {}",
-                    post.getAdjuntos().size(), postId);
+        // Idempotente: si ya estaba eliminado, no hacer nada
+        if (post.isEliminado()) {
+            log.info("Post {} ya estaba eliminado, no se hace nada", postId);
+            return;
+        }
 
+        // PASO 1: recolectar URLs ANTES del soft-delete (porque post.getAdjuntos()
+        // puede quedar vacio o lazy despues)
+        List<String> urlsABorrar = new ArrayList<>();
+
+        if (post.getAdjuntos() != null && !post.getAdjuntos().isEmpty()) {
             for (Adjunto adjunto : post.getAdjuntos()) {
-                try {
-                    if (adjunto.getUrl() != null && !adjunto.getUrl().isBlank()) {
-                        cloudinaryService.eliminarArchivoPorUrl(adjunto.getUrl());
-                        log.info("Adjunto eliminado de Cloudinary: {}", adjunto.getUrl());
-                    }
-                } catch (Exception e) {
-                    log.warn("No se pudo eliminar adjunto {} de Cloudinary: {}",
-                            adjunto.getUrl(), e.getMessage());
-                    // No lanzamos excepcion para no bloquear el soft delete
+                if (adjunto.getUrl() != null && !adjunto.getUrl().isBlank()) {
+                    urlsABorrar.add(adjunto.getUrl());
                 }
             }
         }
 
+        // PASO 2: soft-delete en BD PRIMERO (asi si Cloudinary falla, el post ya no se ve)
         post.setEliminado(true);
         post.setFechaEliminacion(Instant.now());
         postRepository.save(post);
+        log.info("Post {} marcado como eliminado en BD", postId);
 
-        log.info("Post {} marcado como eliminado y adjuntos limpiados", postId);
+        // PASO 3: borrar de Cloudinary DESPUES
+        // Si Cloudinary falla, logueamos pero NO revertimos el soft-delete.
+        // Los archivos huerfanos se pueden limpiar con un cron despues.
+        if (!urlsABorrar.isEmpty()) {
+            log.info("Eliminando {} archivo(s) de Cloudinary para el post {}",
+                    urlsABorrar.size(), postId);
+
+            for (String url : urlsABorrar) {
+                try {
+                    cloudinaryService.eliminarArchivoPorUrl(url);
+                    log.info("Archivo eliminado de Cloudinary: {}", url);
+                } catch (Exception e) {
+                    log.warn("No se pudo eliminar de Cloudinary el archivo {}: {}",
+                            url, e.getMessage());
+                }
+            }
+        } else {
+            log.info("Post {} no tiene adjuntos que eliminar de Cloudinary", postId);
+        }
+
+        log.info("Post {} eliminado y adjuntos limpiados de Cloudinary", postId);
     }
 }
