@@ -2,7 +2,6 @@
 package com.kiert.backend.features.solicitud.controller;
 
 import com.kiert.backend.features.solicitud.dto.EnviarSolicitudDTO;
-import com.kiert.backend.features.solicitud.dto.SolicitudContactoDTO;
 import com.kiert.backend.features.solicitud.service.SolicitudContactoService;
 import com.kiert.backend.features.notificaciones.service.NotificacionService;
 import com.kiert.backend.security.UsuarioActual;
@@ -27,7 +26,7 @@ public class SolicitudController {
     private final UsuarioActual usuarioActual;
 
     // ============================================================
-    // LISTAR
+    // SOLICITUDES — LISTAR
     // ============================================================
 
     @GetMapping("/pendientes")
@@ -53,7 +52,7 @@ public class SolicitudController {
     }
 
     // ============================================================
-    // CREAR
+    // SOLICITUDES — CREAR
     // ============================================================
 
     @PostMapping
@@ -62,8 +61,7 @@ public class SolicitudController {
         if (usuarioId == null) return noAuth();
 
         try {
-            SolicitudContactoDTO solicitud = solicitudService.enviarSolicitud(
-                    usuarioId, request.usuarioId());
+            var solicitud = solicitudService.enviarSolicitud(usuarioId, request.usuarioId());
 
             try {
                 notificacionService.crearNotificacionSolicitud(usuarioId, request.usuarioId());
@@ -79,7 +77,7 @@ public class SolicitudController {
     }
 
     // ============================================================
-    // ACCIONES
+    // SOLICITUDES — ACCIONES
     // ============================================================
 
     @PostMapping("/{id}/aceptar")
@@ -129,6 +127,39 @@ public class SolicitudController {
                     .body(Map.of("error", e.getMessage()));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    // ============================================================
+    // CONTACTOS (amigos) — ✅ NUEVO
+    // ============================================================
+
+    @GetMapping("/contactos")
+    public ResponseEntity<?> listarContactos() {
+        Long usuarioId = usuarioActual.id();
+        if (usuarioId == null) return noAuth();
+        return ResponseEntity.ok(solicitudService.listarContactos(usuarioId));
+    }
+
+    @GetMapping("/contactos/count")
+    public ResponseEntity<?> contarContactos() {
+        Long usuarioId = usuarioActual.id();
+        if (usuarioId == null) return noAuth();
+        long total = solicitudService.contarContactos(usuarioId);
+        return ResponseEntity.ok(Map.of("total", total));
+    }
+
+    @DeleteMapping("/contactos/{usuarioId}")
+    public ResponseEntity<?> eliminarContacto(@PathVariable Long usuarioId) {
+        Long actual = usuarioActual.id();
+        if (actual == null) return noAuth();
+
+        try {
+            solicitudService.eliminarContacto(actual, usuarioId);
+            return ResponseEntity.ok(Map.of("mensaje", "Contacto eliminado"));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", e.getMessage()));
         }
     }

@@ -57,7 +57,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                 .setAllowedOriginPatterns(
                         "https://kiert-community.vercel.app",
                         "https://www.kiert.com",
-                        "https://kiert.com",
+                        "https://kiert-comunidad.org",
                         "https://kiert-frontend.adriandelaguila-2005.workers.dev",
                         "http://localhost:4200"
                 );

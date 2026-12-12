@@ -4,6 +4,7 @@ package com.kiert.backend.features.solicitud.service.impl;
 import com.kiert.backend.entity.SolicitudContacto;
 import com.kiert.backend.entity.SolicitudContacto.EstadoSolicitud;
 import com.kiert.backend.entity.Usuario;
+import com.kiert.backend.features.solicitud.dto.ContactoDTO;
 import com.kiert.backend.features.solicitud.dto.SolicitudContactoDTO;
 import com.kiert.backend.features.solicitud.repository.SolicitudContactoRepository;
 import com.kiert.backend.features.solicitud.service.SolicitudContactoService;
@@ -14,6 +15,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -23,7 +27,7 @@ public class SolicitudContactoServiceImpl implements SolicitudContactoService {
     private final UsuarioRepository usuarioRepo;
 
     // ============================================================
-    // LISTAR
+    // LISTAR SOLICITUDES
     // ============================================================
 
     @Override
@@ -48,7 +52,7 @@ public class SolicitudContactoServiceImpl implements SolicitudContactoService {
     }
 
     // ============================================================
-    // CREAR
+    // CREAR SOLICITUD
     // ============================================================
 
     @Override
@@ -83,7 +87,7 @@ public class SolicitudContactoServiceImpl implements SolicitudContactoService {
     }
 
     // ============================================================
-    // ACCIONES
+    // ACCIONES SOBRE SOLICITUDES
     // ============================================================
 
     @Override
@@ -119,6 +123,51 @@ public class SolicitudContactoServiceImpl implements SolicitudContactoService {
         int actualizadas = repo.cancelarEnLote(List.of(solicitudId), emisorId, Instant.now());
         if (actualizadas == 0) {
             throw new IllegalStateException("La solicitud ya no está pendiente");
+        }
+    }
+
+    // ============================================================
+    // CONTACTOS (amigos) — ✅ NUEVO
+    // ============================================================
+
+    @Override
+    public List<ContactoDTO> listarContactos(Long usuarioId) {
+        List<Long> ids = repo.findContactosIds(usuarioId);
+        if (ids == null || ids.isEmpty()) return List.of();
+
+        // Cargar usuarios en un mapa para preservar el orden y evitar N+1
+        Map<Long, Usuario> porId = usuarioRepo.findAllById(ids)
+                .stream()
+                .collect(Collectors.toMap(Usuario::getId, Function.identity()));
+
+        return ids.stream()
+                .map(porId::get)
+                .filter(u -> u != null && !Boolean.TRUE.equals(u.getEliminado()))
+                .map(u -> new ContactoDTO(
+                        u.getId(),
+                        u.getNombreUsuario(),
+                        u.getFotoPerfilUrl(),
+                        u.getBio(),
+                        u.getEnLinea(),
+                        null   // fechaContacto: opcional, se puede calcular luego
+                ))
+                .toList();
+    }
+
+    @Override
+    public long contarContactos(Long usuarioId) {
+        return repo.contarContactos(usuarioId);
+    }
+
+    @Override
+    @Transactional
+    public void eliminarContacto(Long usuarioId, Long otroUsuarioId) {
+        if (usuarioId.equals(otroUsuarioId)) {
+            throw new IllegalStateException("No puedes eliminarte a ti mismo");
+        }
+        int borrados = repo.eliminarEntreUsuarios(usuarioId, otroUsuarioId);
+        if (borrados == 0) {
+            throw new IllegalStateException("No existe una relacion con ese usuario");
         }
     }
 

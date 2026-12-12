@@ -126,6 +126,8 @@ public class SecurityConfig {
                         //    ⚠️ Estas rutas van ANTES de cualquier regla general de /api/**
                         //    y también antes del denyAll del chat, para que no las capturen.
                         .requestMatchers("/api/solicitudes/**").authenticated()
+                        // En la sección 14:
+                        .requestMatchers("/api/solicitudes/**").authenticated()
 
                         // 15) CHAT PRIVADO
                         //    El chat real está bloqueado, pero las rutas heredadas de
@@ -163,6 +165,8 @@ public class SecurityConfig {
                         .requestMatchers("/api/perfil/**").authenticated()
                         .requestMatchers("/api/usuarios/**").authenticated()
                         .anyRequest().authenticated()
+
+
                 )
                 // ✅ ORDEN DE FILTROS
                 // 1. Idempotencia (antes del JWT para ahorrar recursos)
