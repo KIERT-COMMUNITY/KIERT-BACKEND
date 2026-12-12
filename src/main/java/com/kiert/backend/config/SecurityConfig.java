@@ -2,7 +2,7 @@
 package com.kiert.backend.config;
 
 import com.kiert.backend.security.JwtAuthFilter;
-import com.kiert.backend.security.IdempotencyFilter; // ✅ Importar el nuevo filtro
+import com.kiert.backend.security.IdempotencyFilter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -31,7 +31,7 @@ import java.util.List;
 public class SecurityConfig {
 
     private final JwtAuthFilter jwtAuthFilter;
-    private final IdempotencyFilter idempotencyFilter; // ✅ Inyectar el nuevo filtro
+    private final IdempotencyFilter idempotencyFilter;
     private final CorsProperties corsProperties;
 
     @Bean
@@ -47,16 +47,18 @@ public class SecurityConfig {
                 .sessionManagement(session ->
                         session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        // ... (TODAS TUS REGLAS DE AUTORIZACIÓN SE MANTIENEN IGUAL) ...
                         // 1) PREFLIGHT CORS
                         .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+
                         // 2) SWAGGER
                         .requestMatchers(
                                 "/swagger-ui/**", "/swagger-ui.html", "/swagger-resources/**",
                                 "/v3/api-docs/**", "/api-docs/**", "/webjars/**"
                         ).permitAll()
+
                         // 2.1) HEALTH CHECK
                         .requestMatchers("/api/health").permitAll()
+
                         // 3) AUTH
                         .requestMatchers(
                                 "/api/auth/login", "/api/auth/registro", "/api/auth/verificar-cuenta",
@@ -66,57 +68,79 @@ public class SecurityConfig {
                         ).permitAll()
                         .requestMatchers("/api/admin/auth/login").permitAll()
                         .requestMatchers("/api/auth/**").authenticated()
+
                         // 4) PRESENCIA
                         .requestMatchers("/api/presencia/**").hasAnyRole("USER", "CEO", "ADMIN", "MODERADOR")
+
                         // 5) GRUPOS / ARCHIVOS / WS
                         .requestMatchers(HttpMethod.GET, "/api/grupos/invitacion/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/grupos/invitacion/*/unirse").authenticated()
                         .requestMatchers("/api/archivos/**").authenticated()
+
                         // 6) BIENVENIDA
                         .requestMatchers(HttpMethod.GET, "/api/bienvenida/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/admin/bienvenida/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.PUT, "/api/admin/bienvenida/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.POST, "/api/admin/bienvenida/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.DELETE, "/api/admin/bienvenida/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
+
                         // 7) BIBLIOTECA
                         .requestMatchers(HttpMethod.GET, "/api/biblioteca/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/biblioteca/**").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/biblioteca/**").authenticated()
                         .requestMatchers(HttpMethod.PATCH, "/api/biblioteca/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/biblioteca/**").authenticated()
+
                         // 8) PUBLICACIONES
                         .requestMatchers(HttpMethod.GET, "/api/publicaciones/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/publicaciones/**").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/publicaciones/**").authenticated()
                         .requestMatchers(HttpMethod.PATCH, "/api/publicaciones/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/publicaciones/**").authenticated()
+
                         // 9) COMENTARIOS
                         .requestMatchers(HttpMethod.GET, "/api/comentarios/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/comentarios/**").authenticated()
                         .requestMatchers(HttpMethod.PUT, "/api/comentarios/**").authenticated()
                         .requestMatchers(HttpMethod.DELETE, "/api/comentarios/**").authenticated()
+
                         // 10) REACCIONES
                         .requestMatchers(HttpMethod.GET, "/api/reacciones/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/reacciones/**").authenticated()
+
                         // 11) ANUNCIOS
                         .requestMatchers(HttpMethod.GET, "/api/anuncios/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/anuncios/**").denyAll()
                         .requestMatchers(HttpMethod.PUT, "/api/anuncios/**").denyAll()
                         .requestMatchers(HttpMethod.DELETE, "/api/anuncios/**").denyAll()
                         .requestMatchers(HttpMethod.PATCH, "/api/anuncios/**").denyAll()
+
                         // 12) ADMIN
                         .requestMatchers("/api/admin/**").hasAnyRole("CEO", "ADMIN", "MODERADOR")
+
                         // 13) CHAT GLOBAL
                         .requestMatchers(HttpMethod.GET, "/api/chat-global/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/chat-global/**").authenticated()
-                        // 14) CHAT PRIVADO BLOQUEADO
+
+                        // 14) CHAT PRIVADO
+                        // ⚠️ El chat privado real está bloqueado, PERO las rutas de
+                        //    solicitudes y contactos deben pasar (las usa el frontend
+                        //    para listar/aceptar/rechazar solicitudes y verificar contactos).
+                        //    IMPORTANTE: las reglas específicas van ANTES del denyAll.
+                        .requestMatchers("/api/chat/solicitudes/**").authenticated()
+                        .requestMatchers("/api/chat/contactos/**").authenticated()
                         .requestMatchers("/api/chat/**").denyAll()
+
                         // 15) CHAT GRUPAL
                         .requestMatchers("/api/grupos/**").authenticated()
-                        // 16) USUARIOS / CONTACTOS
+
+                        // 16) USUARIOS / CONTACTOS / SOLICITUDES
                         .requestMatchers("/api/usuarios/solicitud/**").authenticated()
                         .requestMatchers("/api/usuarios/contactos").authenticated()
                         .requestMatchers("/api/usuarios/solicitudes/pendientes").authenticated()
+                        // ✅ Endpoint canónico de solicitudes (SolicitudService del frontend)
+                        .requestMatchers("/api/solicitudes/**").authenticated()
+
                         // 17) REPORTES
                         .requestMatchers(HttpMethod.GET, "/api/reportes").hasAnyRole("CEO", "ADMIN", "MODERADOR")
                         .requestMatchers(HttpMethod.GET, "/api/reportes/resumen").hasAnyRole("CEO", "ADMIN", "MODERADOR")
@@ -124,9 +148,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/reportes").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/reportes/mis-reportes").authenticated()
                         .requestMatchers("/api/reportes/**").authenticated()
+
                         // 18) STICKERS
                         .requestMatchers(HttpMethod.GET, "/api/stickers/publicos").permitAll()
                         .requestMatchers("/api/stickers/**").authenticated()
+
                         // 19) RESTO
                         .requestMatchers("/api/personalizacion/**").authenticated()
                         .requestMatchers("/api/notificaciones/**").authenticated()
@@ -135,10 +161,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/usuarios/**").authenticated()
                         .anyRequest().authenticated()
                 )
-                // ✅ REGISTRAR LOS FILTROS
-                // 1. Idempotencia (se ejecuta ANTES del JWT para ahorrar recursos)
+                // ✅ ORDEN DE FILTROS
+                // 1. Idempotencia (antes del JWT para ahorrar recursos)
+                // 2. JWT
                 .addFilterBefore(idempotencyFilter, UsernamePasswordAuthenticationFilter.class)
-                // 2. Tu filtro JWT
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
@@ -151,7 +177,6 @@ public class SecurityConfig {
         configuration.setAllowedMethods(
                 List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD")
         );
-        // ✅ AÑADIR EL NUEVO HEADER A LA LISTA PERMITIDA
         configuration.setAllowedHeaders(List.of(
                 "Authorization",
                 "Content-Type",
@@ -160,7 +185,7 @@ public class SecurityConfig {
                 "Origin",
                 "Access-Control-Request-Method",
                 "Access-Control-Request-Headers",
-                "X-Idempotency-Key" // <-- NUEVO
+                "X-Idempotency-Key"
         ));
         configuration.setExposedHeaders(List.of(
                 "Authorization",
