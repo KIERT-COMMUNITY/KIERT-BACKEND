@@ -492,33 +492,74 @@ public interface RecursoBibliotecaRepository extends JpaRepository<RecursoBiblio
             @Param("recursoId") Long recursoId,
             @Param("usuarioId") Long usuarioId
     );
+
     // ============================================================
-// REPOSITORIOS GITHUB
-// ============================================================
+    // REPOSITORIOS GITHUB
+    // ============================================================
 
     @Query("""
-        SELECT r FROM RecursoBiblioteca r
-        LEFT JOIN FETCH r.usuario
-        WHERE r.activo = true
-          AND r.esRepositorio = true
-        ORDER BY r.fechaAgregado DESC
-        """)
+            SELECT r FROM RecursoBiblioteca r
+            LEFT JOIN FETCH r.usuario
+            WHERE r.activo = true
+              AND r.esRepositorio = true
+            ORDER BY r.fechaAgregado DESC
+            """)
     List<RecursoBiblioteca> findRepositoriosActivos();
 
     @Query("""
-        SELECT r FROM RecursoBiblioteca r
-        LEFT JOIN FETCH r.usuario u
-        WHERE r.activo = true
-          AND r.esRepositorio = true
-        ORDER BY
-          CASE WHEN r.usuario.id = :usuarioId THEN 0 ELSE 1 END ASC,
-          r.fechaAgregado DESC
-        """)
+            SELECT r FROM RecursoBiblioteca r
+            LEFT JOIN FETCH r.usuario u
+            WHERE r.activo = true
+              AND r.esRepositorio = true
+            ORDER BY
+              CASE WHEN r.usuario.id = :usuarioId THEN 0 ELSE 1 END ASC,
+              r.fechaAgregado DESC
+            """)
     List<RecursoBiblioteca> findRepositoriosVisiblesParaUsuario(@Param("usuarioId") Long usuarioId);
 
     @Query("""
-        SELECT COUNT(r) FROM RecursoBiblioteca r
-        WHERE r.activo = true AND r.esRepositorio = true
-        """)
+            SELECT COUNT(r) FROM RecursoBiblioteca r
+            WHERE r.activo = true AND r.esRepositorio = true
+            """)
     long countRepositoriosActivos();
+
+    // ============================================================
+    // ANTI-DUPLICADO
+    // ============================================================
+
+    /**
+     * Busca recursos activos identicos (mismo usuario, mismo titulo, misma url)
+     * creados despues de {@code limite}.
+     *
+     * Se usa para detectar doble-submit / spam de clicks en "Crear recurso"
+     * y devolver el recurso existente en lugar de crear uno nuevo.
+     *
+     * Devuelve List (no Optional) porque en teorias de race condition
+     * podrian existir varios; el service toma el primero (mas reciente).
+     */
+    @Query("""
+            SELECT r FROM RecursoBiblioteca r
+            WHERE r.usuario.id = :usuarioId
+              AND LOWER(r.titulo) = LOWER(:titulo)
+              AND r.url = :url
+              AND r.activo = true
+              AND r.fechaAgregado >= :limite
+            ORDER BY r.fechaAgregado DESC
+            """)
+    List<RecursoBiblioteca> findDuplicadosRecientesRaw(
+            @Param("usuarioId") Long usuarioId,
+            @Param("titulo") String titulo,
+            @Param("url") String url,
+            @Param("limite") Instant limite
+    );
+
+    /**
+     * Wrapper conveniente que devuelve el duplicado mas reciente si existe.
+     */
+    default Optional<RecursoBiblioteca> findDuplicadoReciente(
+            Long usuarioId, String titulo, String url, Instant limite) {
+        return findDuplicadosRecientesRaw(usuarioId, titulo, url, limite)
+                .stream()
+                .findFirst();
+    }
 }

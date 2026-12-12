@@ -172,4 +172,41 @@ public interface RespuestaComentarioRepository extends JpaRepository<RespuestaCo
             @Param("respuestaId") Long respuestaId,
             @Param("usuarioId") Long usuarioId
     );
+
+    // ============================================================
+    // ANTI-DUPLICADO (ventana de tiempo)
+    // ============================================================
+
+    /**
+     * Busca respuestas activas identicas (mismo comentario, mismo autor,
+     * mismo contenido) creadas despues de {@code limite}.
+     *
+     * Se usa para detectar doble-submit / spam de clicks y devolver la
+     * respuesta existente en lugar de crear una nueva.
+     */
+    @Query("""
+            SELECT r FROM RespuestaComentario r
+            WHERE r.comentario.id = :comentarioId
+              AND r.autor.id = :autorId
+              AND r.contenido = :contenido
+              AND r.eliminado = false
+              AND r.fechaCreacion >= :limite
+            ORDER BY r.fechaCreacion DESC
+            """)
+    List<RespuestaComentario> findDuplicadasRecientesRaw(
+            @Param("comentarioId") Long comentarioId,
+            @Param("autorId") Long autorId,
+            @Param("contenido") String contenido,
+            @Param("limite") Instant limite
+    );
+
+    /**
+     * Wrapper conveniente que devuelve el duplicado mas reciente si existe.
+     */
+    default Optional<RespuestaComentario> findDuplicadoReciente(
+            Long comentarioId, Long autorId, String contenido, Instant limite) {
+        return findDuplicadasRecientesRaw(comentarioId, autorId, contenido, limite)
+                .stream()
+                .findFirst();
+    }
 }

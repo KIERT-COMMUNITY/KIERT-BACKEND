@@ -20,6 +20,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +28,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -50,6 +52,17 @@ public class ComentarioService {
     private static final int MAX_CONTENIDO = 2000;
     private static final List<String> TIPOS_REACCION_VALIDOS =
             List.of("like", "love", "haha", "wow", "sad", "angry");
+
+    /**
+     * Ventana anti-duplicado: si el mismo autor manda el mismo contenido
+     * al mismo post/comentario dentro de estos segundos, se devuelve el
+     * registro existente en lugar de crear uno nuevo.
+     *
+     * Cubre: doble click, Enter + click, reintentos por red lenta y
+     * spam de botones. NO cubre race conditions concurrentes reales
+     * (para eso se necesita el indice unico parcial en BD, opcional).
+     */
+    private static final long VENTANA_DUPLICADO_SEGUNDOS = 10;
 
     // ============================================================
     // COMENTARIOS
@@ -91,17 +104,42 @@ public class ComentarioService {
         Usuario autor = usuarioRepository.findById(autorId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
+        String contenidoNormalizado = contenido.trim();
+
+        // 🔒 ANTI-DUPLICADO: mismo autor + mismo post + mismo contenido
+        // en los ultimos N segundos -> devolver el existente.
+        Instant limite = Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS);
+        Optional<Comentario> duplicado = comentarioRepository
+                .findDuplicadoReciente(postId, autorId, contenidoNormalizado, limite);
+
+        if (duplicado.isPresent()) {
+            log.warn("Comentario duplicado detectado (post={}, autor={}), devolviendo existente id={}",
+                    postId, autorId, duplicado.get().getId());
+            return toComentarioDTO(duplicado.get());
+        }
+
         Comentario comentario = Comentario.builder()
                 .post(post)
                 .autor(autor)
-                .contenido(contenido.trim())
+                .contenido(contenidoNormalizado)
                 .eliminado(false)
                 .build();
 
-        comentario = comentarioRepository.save(comentario);
+        try {
+            comentario = comentarioRepository.save(comentario);
+        } catch (DataIntegrityViolationException e) {
+            // Si agregaste el indice unico parcial, esto atrapa races concurrentes.
+            log.warn("Race condition en crearComentario (post={}, autor={}): {}",
+                    postId, autorId, e.getMessage());
+            return comentarioRepository
+                    .findDuplicadoReciente(postId, autorId, contenidoNormalizado,
+                            Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS))
+                    .map(this::toComentarioDTO)
+                    .orElseThrow(() -> new BadRequestException("Comentario duplicado"));
+        }
+
         log.info("Comentario creado con ID: {}", comentario.getId());
 
-        // Incrementar contador desnormalizado del post
         postRepository.incrementarTotalComentarios(postId);
         log.info("totalComentarios incrementado para post {}", postId);
 
@@ -190,14 +228,39 @@ public class ComentarioService {
         Usuario autor = usuarioRepository.findById(autorId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
+        String contenidoNormalizado = contenido.trim();
+
+        // 🔒 ANTI-DUPLICADO: mismo autor + mismo comentario + mismo contenido
+        // en los ultimos N segundos -> devolver la existente.
+        Instant limite = Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS);
+        Optional<RespuestaComentario> duplicada = respuestaRepository
+                .findDuplicadoReciente(comentarioId, autorId, contenidoNormalizado, limite);
+
+        if (duplicada.isPresent()) {
+            log.warn("Respuesta duplicada detectada (comentario={}, autor={}), devolviendo existente id={}",
+                    comentarioId, autorId, duplicada.get().getId());
+            return toRespuestaDTO(duplicada.get());
+        }
+
         RespuestaComentario respuesta = RespuestaComentario.builder()
                 .comentario(comentario)
                 .autor(autor)
-                .contenido(contenido.trim())
+                .contenido(contenidoNormalizado)
                 .eliminado(false)
                 .build();
 
-        respuesta = respuestaRepository.save(respuesta);
+        try {
+            respuesta = respuestaRepository.save(respuesta);
+        } catch (DataIntegrityViolationException e) {
+            log.warn("Race condition en crearRespuesta (comentario={}, autor={}): {}",
+                    comentarioId, autorId, e.getMessage());
+            return respuestaRepository
+                    .findDuplicadoReciente(comentarioId, autorId, contenidoNormalizado,
+                            Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS))
+                    .map(this::toRespuestaDTO)
+                    .orElseThrow(() -> new BadRequestException("Respuesta duplicada"));
+        }
+
         log.info("Respuesta creada con ID: {}", respuesta.getId());
 
         if (!autorId.equals(comentario.getAutor().getId())) {

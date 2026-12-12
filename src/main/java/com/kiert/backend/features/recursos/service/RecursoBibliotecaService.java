@@ -21,12 +21,15 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -51,6 +54,13 @@ public class RecursoBibliotecaService {
     private static final int MAX_TAGS = 10;
     private static final int MAX_TAG_LENGTH = 30;
     private static final int MAX_RECURSOS_POR_USUARIO = 100;
+
+    /**
+     * Ventana anti-duplicado: si el mismo usuario manda el mismo titulo+url
+     * dentro de estos segundos, se devuelve el recurso existente en lugar
+     * de crear uno nuevo.
+     */
+    private static final long VENTANA_DUPLICADO_SEGUNDOS = 10;
 
     // ============================================================
     // LECTURA
@@ -155,20 +165,34 @@ public class RecursoBibliotecaService {
         Usuario usuario = usuarioRepository.findById(usuarioId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
+        String tituloFinal = request.getTitulo().trim();
+        String urlFinal = request.getUrl().trim();
+
+        // ANTI-DUPLICADO: mismo usuario + mismo titulo + misma url
+        // en los ultimos N segundos -> devolver el existente.
+        Instant limite = Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS);
+        Optional<RecursoBiblioteca> duplicado = recursoRepository
+                .findDuplicadoReciente(usuarioId, tituloFinal, urlFinal, limite);
+
+        if (duplicado.isPresent()) {
+            log.warn("Recurso duplicado detectado (usuario={}, titulo='{}'), devolviendo existente id={}",
+                    usuarioId, tituloFinal, duplicado.get().getId());
+            return toDTO(duplicado.get());
+        }
+
         String categoriaFinal = (request.getCategoria() != null && !request.getCategoria().isBlank())
                 ? request.getCategoria().trim().toLowerCase()
                 : "otro";
 
-        // Auto-detección de repositorio si no vino explicitado
         boolean esRepo = Boolean.TRUE.equals(request.getEsRepositorio())
                 || esUrlGitHub(request.getUrl());
 
         RecursoBiblioteca recurso = RecursoBiblioteca.builder()
                 .usuario(usuario)
                 .esUsuario(true)
-                .titulo(request.getTitulo().trim())
+                .titulo(tituloFinal)
                 .descripcion(trimOrEmpty(request.getDescripcion()))
-                .url(request.getUrl().trim())
+                .url(urlFinal)
                 .categoria(categoriaFinal)
                 .subcategoria(trimOrNull(request.getSubcategoria()))
                 .autor(trimOrNull(request.getAutor()))
@@ -178,7 +202,6 @@ public class RecursoBibliotecaService {
                 .destacado(false)
                 .activo(true)
                 .tags(tagsToString(request.getTags()))
-                // Repositorio
                 .esRepositorio(esRepo)
                 .repoOwner(esRepo ? trimOrNull(request.getRepoOwner()) : null)
                 .repoName(esRepo ? trimOrNull(request.getRepoName()) : null)
@@ -187,7 +210,18 @@ public class RecursoBibliotecaService {
                 .repoForks(esRepo ? request.getRepoForks() : null)
                 .build();
 
-        recurso = recursoRepository.save(recurso);
+        try {
+            recurso = recursoRepository.save(recurso);
+        } catch (DataIntegrityViolationException e) {
+            // Captura races concurrentes si se agrega indice unico en BD
+            log.warn("Race condition en crear recurso (usuario={}): {}", usuarioId, e.getMessage());
+            return recursoRepository
+                    .findDuplicadoReciente(usuarioId, tituloFinal, urlFinal,
+                            Instant.now().minusSeconds(VENTANA_DUPLICADO_SEGUNDOS))
+                    .map(this::toDTO)
+                    .orElseThrow(() -> new BadRequestException("Recurso duplicado"));
+        }
+
         registrarHistorial(recurso, usuario, "CREAR", null, toDTO(recurso), httpRequest);
 
         return toDTO(recurso);
@@ -231,7 +265,6 @@ public class RecursoBibliotecaService {
         recurso.setNivel(trimOrNull(request.getNivel()));
         recurso.setTags(tagsToString(request.getTags()));
 
-        // Repositorio
         recurso.setEsRepositorio(esRepo);
         recurso.setRepoOwner(esRepo ? trimOrNull(request.getRepoOwner()) : null);
         recurso.setRepoName(esRepo ? trimOrNull(request.getRepoName()) : null);
@@ -323,7 +356,6 @@ public class RecursoBibliotecaService {
         }
     }
 
-    /** Detecta si una URL pertenece a github.com */
     private boolean esUrlGitHub(String url) {
         if (url == null || url.isBlank()) return false;
         try {
@@ -410,7 +442,6 @@ public class RecursoBibliotecaService {
                 entity.getDuracion(), entity.getNivel(), entity.getDestacado(),
                 entity.getEsUsuario(), usuarioId, usuarioNombre,
                 entity.getFechaAgregado(), entity.getFechaActualizacion(), tags,
-                // Repositorio
                 entity.getEsRepositorio() != null ? entity.getEsRepositorio() : false,
                 entity.getRepoOwner(),
                 entity.getRepoName(),
