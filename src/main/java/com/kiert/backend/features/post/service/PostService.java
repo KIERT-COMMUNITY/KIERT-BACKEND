@@ -13,11 +13,13 @@ import com.kiert.backend.features.comentarios.repository.ComentarioRepository;
 import com.kiert.backend.features.post.repository.PostRepository;
 import com.kiert.backend.features.usuario.repository.UsuarioRepository;
 import com.kiert.backend.features.cloudinary.service.CloudinaryService;
+import com.kiert.backend.util.SlugUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -43,6 +45,8 @@ public class PostService {
     private static final String CACHE_POSTS = "posts";
     private static final String CACHE_POST = "post";
     private static final String CACHE_COMMENTS = "comments";
+    private static final String CACHE_CATEGORIAS_POPULARES = "categoriasPopulares";
+    private static final String CACHE_FEED_INTERESES = "feedIntereses";
 
     private static final int MAX_TITULO = 200;
     private static final int MAX_DESCRIPCION = 5000;
@@ -61,6 +65,29 @@ public class PostService {
     public List<PostDTO> listar() {
         log.debug("[DB] Listando posts");
         List<Post> posts = postRepository.findAllActiveOrderByFechaCreacionDesc();
+        return posts.stream()
+                .map(postMapper::aDTO)
+                .toList();
+    }
+
+    // ============================================================
+    // FEED POR INTERESES (con caché por usuario+paginación)
+    // ============================================================
+    @Transactional(readOnly = true)
+    @Cacheable(
+            value = CACHE_FEED_INTERESES,
+            key = "#usuarioId + '-p' + #page + '-s' + #size",
+            unless = "#usuarioId == null"
+    )
+    public List<PostDTO> feedByIntereses(Long usuarioId, int page, int size) {
+        if (usuarioId == null) {
+            return listar();
+        }
+        log.debug("[DB] Feed por intereses para usuario {} (page={}, size={})",
+                usuarioId, page, size);
+
+        PageRequest pageable = PageRequest.of(page, size);
+        List<Post> posts = postRepository.findFeedByIntereses(usuarioId, pageable);
         return posts.stream()
                 .map(postMapper::aDTO)
                 .toList();
@@ -87,11 +114,14 @@ public class PostService {
 
     // ============================================================
     // CREAR POST
+    // Evict: posts, post, categoriasPopulares, feedIntereses
     // ============================================================
     @Transactional
     @Caching(evict = {
             @CacheEvict(value = CACHE_POSTS, allEntries = true),
-            @CacheEvict(value = CACHE_POST, allEntries = true)
+            @CacheEvict(value = CACHE_POST, allEntries = true),
+            @CacheEvict(value = CACHE_CATEGORIAS_POPULARES, allEntries = true),
+            @CacheEvict(value = CACHE_FEED_INTERESES, allEntries = true)
     })
     public PostDTO crear(Long autorId, CrearPostDTO datos, List<MultipartFile> archivos) {
         log.info("Creando post para usuario {}", autorId);
@@ -137,9 +167,13 @@ public class PostService {
         Usuario autor = usuarioRepository.findById(autorId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("Usuario no encontrado"));
 
-        String categoriaUsuario = datos.categoria() != null
-                ? datos.categoria().trim()
-                : "otro";
+        // ✅ Normalizar categoría con SlugUtils
+        String categoriaRaw = datos.categoria() != null ? datos.categoria() : "otro";
+        String categoriaUsuario = SlugUtils.normalizarYValidar(categoriaRaw);
+        if (categoriaUsuario == null) {
+            throw new BadRequestException(
+                    "Categoría inválida: debe tener entre 2 y 50 caracteres alfanuméricos");
+        }
 
         boolean esAnonimo = Boolean.TRUE.equals(datos.esAnonimo());
         boolean esSensible = Boolean.TRUE.equals(datos.esSensible());
@@ -285,7 +319,8 @@ public class PostService {
     @Caching(evict = {
             @CacheEvict(value = CACHE_COMMENTS, key = "#postId"),
             @CacheEvict(value = CACHE_POST, key = "#postId"),
-            @CacheEvict(value = CACHE_POSTS, allEntries = true)
+            @CacheEvict(value = CACHE_POSTS, allEntries = true),
+            @CacheEvict(value = CACHE_FEED_INTERESES, allEntries = true)
     })
     public ComentarioDTO comentar(Long postId, Long autorId, String contenido) {
         log.info("Comentando en post {} por usuario {}", postId, autorId);
@@ -325,7 +360,9 @@ public class PostService {
     @Caching(evict = {
             @CacheEvict(value = CACHE_POSTS, allEntries = true),
             @CacheEvict(value = CACHE_POST, key = "#postId"),
-            @CacheEvict(value = CACHE_COMMENTS, key = "#postId")
+            @CacheEvict(value = CACHE_COMMENTS, key = "#postId"),
+            @CacheEvict(value = CACHE_CATEGORIAS_POPULARES, allEntries = true),
+            @CacheEvict(value = CACHE_FEED_INTERESES, allEntries = true)
     })
     public void eliminarPost(Long postId, Long autorId) {
         log.info("Eliminando post {} por usuario {}", postId, autorId);
@@ -334,23 +371,18 @@ public class PostService {
             throw new BadRequestException("Parametros invalidos");
         }
 
-        // Buscar SIN filtrar por eliminado (idempotencia)
         Post post = postRepository.findById(postId)
                 .orElseThrow(() -> new RecursoNoEncontradoException("No se encontro la publicacion"));
 
-        // Verificar autoria con excepcion correcta (403, no 500)
         if (post.getAutor() == null || !post.getAutor().getId().equals(autorId)) {
             throw new AccesoDenegadoException("No tienes permiso para eliminar esta publicacion");
         }
 
-        // Idempotente: si ya estaba eliminado, no hacer nada
         if (post.isEliminado()) {
             log.info("Post {} ya estaba eliminado, no se hace nada", postId);
             return;
         }
 
-        // PASO 1: recolectar URLs ANTES del soft-delete (porque post.getAdjuntos()
-        // puede quedar vacio o lazy despues)
         List<String> urlsABorrar = new ArrayList<>();
 
         if (post.getAdjuntos() != null && !post.getAdjuntos().isEmpty()) {
@@ -361,15 +393,11 @@ public class PostService {
             }
         }
 
-        // PASO 2: soft-delete en BD PRIMERO (asi si Cloudinary falla, el post ya no se ve)
         post.setEliminado(true);
         post.setFechaEliminacion(Instant.now());
         postRepository.save(post);
         log.info("Post {} marcado como eliminado en BD", postId);
 
-        // PASO 3: borrar de Cloudinary DESPUES
-        // Si Cloudinary falla, logueamos pero NO revertimos el soft-delete.
-        // Los archivos huerfanos se pueden limpiar con un cron despues.
         if (!urlsABorrar.isEmpty()) {
             log.info("Eliminando {} archivo(s) de Cloudinary para el post {}",
                     urlsABorrar.size(), postId);

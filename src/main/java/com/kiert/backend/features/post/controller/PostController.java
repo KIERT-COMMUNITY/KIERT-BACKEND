@@ -46,7 +46,30 @@ public class PostController {
     }
 
     // ============================================================
+    // FEED POR INTERESES (¡ANTES que /{id}!)
+    // ============================================================
+    @GetMapping("/feed")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> feed(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        try {
+            Long usuarioId = usuarioActual.id();
+            if (usuarioId == null) {
+                // Sin sesión → devolver feed público normal
+                return ResponseEntity.ok(postService.listar());
+            }
+            return ResponseEntity.ok(postService.feedByIntereses(usuarioId, page, size));
+        } catch (Exception e) {
+            log.error("Error al cargar feed por intereses", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "No se pudo cargar el feed"));
+        }
+    }
+
+    // ============================================================
     // OBTENER POST POR ID
+    // (¡DESPUÉS del /feed!)
     // ============================================================
     @GetMapping("/{id}")
     @PreAuthorize("permitAll()")
@@ -59,11 +82,9 @@ public class PostController {
             PostDTO post = postService.obtenerPorId(id);
             return ResponseEntity.ok(post);
         } catch (RecursoNoEncontradoException e) {
-            // ✅ Solo 404 cuando realmente no existe
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
-            // ✅ Errores reales → 500, no 404
             log.error("Error al obtener post {}", id, e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("error", "Error interno al cargar la publicacion"));
@@ -71,7 +92,7 @@ public class PostController {
     }
 
     // ============================================================
-    // CREAR POST  (multipart con sensibilidad)
+    // CREAR POST (multipart con sensibilidad)
     // ============================================================
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("isAuthenticated()")
@@ -92,7 +113,6 @@ public class PostController {
         }
 
         try {
-            // ✅ Constructor con los 7 argumentos del record actualizado
             CrearPostDTO datos = new CrearPostDTO(
                     titulo,
                     categoria,
@@ -118,11 +138,9 @@ public class PostController {
             return ResponseEntity.status(HttpStatus.CREATED).body(creado);
 
         } catch (RecursoNoEncontradoException e) {
-            // ✅ Usuario no encontrado → 404
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", e.getMessage()));
         } catch (com.kiert.backend.exception.BadRequestException e) {
-            // ✅ Validación (incluye motivo de sensibilidad invalido) → 400
             return ResponseEntity.badRequest()
                     .body(Map.of("error", e.getMessage()));
         } catch (Exception e) {
@@ -149,12 +167,10 @@ public class PostController {
             return ResponseEntity.noContent().build();
 
         } catch (SecurityException e) {
-            // ✅ Sin permiso → 403
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", "No tienes permiso para eliminar esta publicacion"));
 
         } catch (RecursoNoEncontradoException e) {
-            // ✅ No existe → 404
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", e.getMessage()));
 

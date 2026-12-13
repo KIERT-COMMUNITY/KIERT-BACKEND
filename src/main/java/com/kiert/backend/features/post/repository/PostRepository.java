@@ -1,4 +1,3 @@
-// src/main/java/com/kiert/backend/features/post/repository/PostRepository.java
 package com.kiert.backend.features.post.repository;
 
 import com.kiert.backend.entity.Post;
@@ -17,13 +16,9 @@ import java.util.Optional;
 @Repository
 public interface PostRepository extends JpaRepository<Post, Long> {
 
-    /**
-     * Lista todos los posts activos ordenados por fecha de creacion descendente.
-     *
-     * <p>NOTA: antes estaba marcado con {@code @Deprecated} por error. La consulta
-     * es valida y se usa en PostService.listar(). Si en el futuro quieres
-     * paginar, usa {@link #findAllActivePaginado(Pageable)} en su lugar.</p>
-     */
+    // ============================================================
+    // LISTAR
+    // ============================================================
     @Query("""
             SELECT DISTINCT p FROM Post p
             LEFT JOIN FETCH p.autor a
@@ -233,14 +228,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             @Param("hasta") Instant hasta
     );
 
-    // ============================================================
-    // SEGURIDAD: Validar autoria
-    // ============================================================
-
-    /**
-     * Verifica si un usuario es el autor del post.
-     * Se usa para prevenir que un usuario edite/elimine posts ajenos.
-     */
     @Query("""
             SELECT COUNT(p) > 0 FROM Post p
             WHERE p.id = :postId
@@ -252,20 +239,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             @Param("usuarioId") Long usuarioId
     );
 
-    // ============================================================
-    // CONTADOR DESNORMALIZADO DE COMENTARIOS
-    // Se mantiene actualizado desde ComentarioService al crear /
-    // eliminar comentarios. Evita contar la coleccion lazy en cada
-    // lectura del post (mejora de rendimiento) y permite que el
-    // PostMapper devuelva el valor correcto incluso cuando la
-    // coleccion `comentarios` no esta inicializada.
-    // ============================================================
-
-    /**
-     * Incrementa en 1 el contador `total_comentarios` del post indicado.
-     * Se invoca en {@code ComentarioService.crearComentario} tras persistir
-     * el nuevo comentario.
-     */
     @Modifying
     @Query("""
             UPDATE Post p
@@ -274,13 +247,6 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             """)
     void incrementarTotalComentarios(@Param("postId") Long postId);
 
-    /**
-     * Decrementa en 1 el contador `total_comentarios` del post indicado,
-     * con suelo en 0 para evitar negativos si por alguna razon se llama
-     * dos veces seguidas o el contador ya estaba a 0.
-     * Se invoca en {@code ComentarioService.eliminarComentario} tras marcar
-     * el comentario como eliminado (soft delete).
-     */
     @Modifying
     @Query("""
             UPDATE Post p
@@ -292,4 +258,59 @@ public interface PostRepository extends JpaRepository<Post, Long> {
             WHERE p.id = :postId
             """)
     void decrementarTotalComentarios(@Param("postId") Long postId);
+
+    // ============================================================
+    // FEED POR INTERESES (NUEVO)
+    // ============================================================
+
+    /**
+     * Feed ordenado por afinidad a los intereses del usuario.
+     * - Posts cuya categoría coincide con algún interés → primero (peso 1-3)
+     * - Resto de posts → después (peso 0)
+     * Orden secundario: fecha de creación descendente.
+     */
+    @Query("""
+            SELECT p FROM Post p
+            LEFT JOIN FETCH p.autor a
+            LEFT JOIN FETCH a.personalizacion
+            LEFT JOIN FETCH p.adjuntos
+            LEFT JOIN UsuarioInteres ui
+                   ON ui.categoriaSlug = p.categoria
+                  AND ui.usuario.id = :usuarioId
+            WHERE p.eliminado = false
+              AND p.esSensible = false
+            ORDER BY COALESCE(ui.peso, 0) DESC, p.fechaCreacion DESC
+            """)
+    List<Post> findFeedByIntereses(@Param("usuarioId") Long usuarioId, Pageable pageable);
+
+    /**
+     * Feed estricto: SOLO posts cuya categoría coincide con algún
+     * interés del usuario. Ideal para "para ti".
+     */
+    @Query("""
+            SELECT DISTINCT p FROM Post p
+            LEFT JOIN FETCH p.autor a
+            LEFT JOIN FETCH a.personalizacion
+            LEFT JOIN FETCH p.adjuntos
+            INNER JOIN UsuarioInteres ui
+                    ON ui.categoriaSlug = p.categoria
+                   AND ui.usuario.id = :usuarioId
+            WHERE p.eliminado = false
+              AND p.esSensible = false
+            ORDER BY ui.peso DESC, p.fechaCreacion DESC
+            """)
+    List<Post> findFeedSoloCoincidencias(@Param("usuarioId") Long usuarioId, Pageable pageable);
+
+    // ============================================================
+    // AUTOCOMPLETADO DE CATEGORÍAS
+    // ============================================================
+
+    @Query("""
+            SELECT p.categoria, COUNT(p)
+            FROM Post p
+            WHERE p.eliminado = false
+            GROUP BY p.categoria
+            ORDER BY COUNT(p) DESC
+            """)
+    List<Object[]> findCategoriasPopulares(Pageable pageable);
 }

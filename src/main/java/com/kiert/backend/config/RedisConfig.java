@@ -85,12 +85,6 @@ public class RedisConfig implements CachingConfigurer {
                 .withCacheConfiguration("usuarioReaccionoComentario", buildConfig(Duration.ofMinutes(10), serializer))
 
                 // PERFIL
-                // ⚠️ "personalizacion", "marcos", "fondos" ELIMINADOS.
-                //    Cachear PersonalizacionDTO como Object genérico rompía
-                //    la deserialización ('@class' missing) y el PUT/GET entraba
-                //    en bucle: guardaba → no podía leer → evict → guardaba.
-                //    La personalización es UNA fila por usuario con índice UNIQUE,
-                //    no compensa cachearla.
                 .withCacheConfiguration("perfil", buildConfig(Duration.ofMinutes(30), serializer))
 
                 // USUARIOS
@@ -142,6 +136,21 @@ public class RedisConfig implements CachingConfigurer {
 
                 // BIENVENIDA
                 .withCacheConfiguration("bienvenida", buildConfig(Duration.ofMinutes(30), serializer))
+
+                // ============================================================
+                // CATEGORÍAS E INTERESES (NUEVO)
+                // ============================================================
+                // Categorías populares: cambia poco → 10 minutos de TTL
+                .withCacheConfiguration("categoriasPopulares", buildConfig(Duration.ofMinutes(10), serializer))
+                // Intereses de usuario: NO se cachean aquí porque cambian
+                // frecuentemente y son 1 fila por usuario (leer > cachear).
+                // Si en el futuro quieres cachearlos, añade:
+                // .withCacheConfiguration("interesesUsuario", buildConfig(Duration.ofMinutes(2), serializer))
+
+                // FEED POR INTERESES (NUEVO)
+                // Cada usuario tiene su propio feed → cacheamos por usuario (key).
+                // TTL corto (1 min) porque el feed cambia con posts nuevos.
+                .withCacheConfiguration("feedIntereses", buildConfig(Duration.ofMinutes(1), serializer))
 
                 .build();
     }
