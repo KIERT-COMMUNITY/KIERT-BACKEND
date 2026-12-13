@@ -1,20 +1,16 @@
 // src/main/java/com/kiert/backend/features/post/controller/PostController.java
 package com.kiert.backend.features.post.controller;
 
-import com.kiert.backend.entity.Post;
 import com.kiert.backend.exception.RecursoNoEncontradoException;
 import com.kiert.backend.features.post.dto.CrearPostDTO;
 import com.kiert.backend.features.post.dto.PostDTO;
 import com.kiert.backend.security.UsuarioActual;
 import com.kiert.backend.features.post.service.PostService;
-import com.kiert.backend.util.SlugUtils;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -65,38 +61,6 @@ public class PostController {
             log.error("Error al cargar feed por intereses", e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                     .body(Map.of("error", "No se pudo cargar el feed"));
-        }
-    }
-
-    // ============================================================
-    // 🔧 ENDPOINT TEMPORAL: normalizar categorías antiguas
-    //    Ejecuta UNA VEZ y luego BÓRRALO
-    // ============================================================
-    @GetMapping("/admin/normalizar-categorias")
-    @PreAuthorize("isAuthenticated()")
-    public ResponseEntity<?> normalizarCategorias() {
-        try {
-            List<Post> todos = postService.listarTodosParaNormalizar();
-            int cambiados = 0;
-            for (Post p : todos) {
-                String norm = SlugUtils.normalizarYValidar(p.getCategoria());
-                if (norm != null && !norm.equals(p.getCategoria())) {
-                    p.setCategoria(norm);
-                    postService.guardarPost(p);
-                    cambiados++;
-                }
-            }
-            log.info("Normalización de categorías: {} de {} cambiados",
-                    cambiados, todos.size());
-            return ResponseEntity.ok(Map.of(
-                    "total", todos.size(),
-                    "normalizados", cambiados,
-                    "mensaje", "Categorías normalizadas"
-            ));
-        } catch (Exception e) {
-            log.error("Error al normalizar categorías", e);
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", e.getMessage()));
         }
     }
 

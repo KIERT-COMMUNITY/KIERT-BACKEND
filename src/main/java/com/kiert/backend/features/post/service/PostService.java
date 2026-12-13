@@ -94,20 +94,6 @@ public class PostService {
     }
 
     // ============================================================
-    // 🔧 TEMPORAL: para normalizar categorías viejas
-    //     Borrar después de usar
-    // ============================================================
-    @Transactional(readOnly = true)
-    public List<Post> listarTodosParaNormalizar() {
-        return postRepository.findAll();
-    }
-
-    @Transactional
-    public Post guardarPost(Post post) {
-        return postRepository.save(post);
-    }
-
-    // ============================================================
     // OBTENER POR ID
     // ============================================================
     @Transactional(readOnly = true)
