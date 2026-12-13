@@ -71,7 +71,7 @@ public class PostService {
     }
 
     // ============================================================
-    // FEED POR INTERESES (con caché por usuario+paginación)
+    // FEED POR INTERESES
     // ============================================================
     @Transactional(readOnly = true)
     @Cacheable(
@@ -91,6 +91,20 @@ public class PostService {
         return posts.stream()
                 .map(postMapper::aDTO)
                 .toList();
+    }
+
+    // ============================================================
+    // 🔧 TEMPORAL: para normalizar categorías viejas
+    //     Borrar después de usar
+    // ============================================================
+    @Transactional(readOnly = true)
+    public List<Post> listarTodosParaNormalizar() {
+        return postRepository.findAll();
+    }
+
+    @Transactional
+    public Post guardarPost(Post post) {
+        return postRepository.save(post);
     }
 
     // ============================================================
@@ -114,7 +128,6 @@ public class PostService {
 
     // ============================================================
     // CREAR POST
-    // Evict: posts, post, categoriasPopulares, feedIntereses
     // ============================================================
     @Transactional
     @Caching(evict = {
